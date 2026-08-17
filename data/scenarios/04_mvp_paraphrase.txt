@@ -1,0 +1,6 @@
+Product meeting:
+
+Customers keep asking for a tiny version they can try before a big rollout.
+Engineering says anything short of the full platform is "not real."
+What's the Lean Startup concept for the smallest thing that still lets us learn?
+Give a phrase we can put in the PRD.

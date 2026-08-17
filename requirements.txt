@@ -1,0 +1,6 @@
+numpy
+pypdf
+sentence-transformers
+requests
+ebooklib
+beautifulsoup4

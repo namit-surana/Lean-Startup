@@ -1,0 +1,5 @@
+Strategy offsite:
+
+Growth stalled. The team is split: keep grinding on the current roadmap vs change
+the fundamental hypothesis about who the customer is and what we sell.
+What Lean Startup term describes a structured course correction like that?

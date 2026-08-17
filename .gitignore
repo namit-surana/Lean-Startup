@@ -1,0 +1,39 @@
+# Local env / Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets / local config
+.env
+.env.*
+*.pem
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Generated RAG index (contains full book text)
+artifacts/
+*.npy
+
+# Copyrighted book sources — keep local only
+data/*.epub
+data/*.pdf
+data/*.mobi
+data/*.azw*
+
+# Hugging Face / model caches if downloaded into project
+.cache/
+models/

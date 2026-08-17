@@ -1,0 +1,6 @@
+Team standup notes:
+
+We launched three months ago. Signups looked okay for two weeks, then flatlined.
+Engineering wants to rebuild the whole product from scratch "the right way."
+Sales says customers don't understand what we do.
+Nobody has talked to users this month. Board meeting is Friday — what Lean Startup advice should we bring?
