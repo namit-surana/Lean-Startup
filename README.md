@@ -4,11 +4,13 @@
 
 I studied retrieval end-to-end and **implemented** each idea against a real book corpus, with scenarios, ablations, and a failure log. The goal: show I understand *why* each technique exists, not only how to call a library.
 
+**How I learned (theory → questions → code → measure):** see [`STUDY_JOURNAL.md`](STUDY_JOURNAL.md).
+
 | | |
 |---|---|
-| **Stack** | Python · MiniLM (`sentence-transformers`) · NumPy cosine · BM25 (from scratch) · RRF · Ollama |
-| **Status** | Phases **1–3 implemented** · Phase **4 studied + scoped** (next build) |
-| **Eval** | 6 scenarios · dense vs sparse vs hybrid ablation · `failure_log.md` |
+| **Stack** | Python · MiniLM · NumPy cosine · BM25 (from scratch) · RRF · CrossEncoder · Ollama |
+| **Status** | Phases **1–3** done · Phase **4 in progress** (multi-query + rerank shipped) |
+| **Eval** | 6 scenarios · dense/sparse/hybrid ablation · cosine-margin debug · `failure_log.md` |
 | **Privacy** | Book + index gitignored (copyright); code + scenarios public |
 
 ---
@@ -20,149 +22,127 @@ I studied retrieval end-to-end and **implemented** each idea against a real book
 | **Dense retrieval** | Bi-encoder embeddings, L2-normalized cosine, brute-force top-k |
 | **Sparse retrieval** | BM25 built from scratch (tokenize, DF/IDF, TF saturation, length norm) |
 | **Hybrid fusion** | Reciprocal Rank Fusion (rank-based, not naive score mixing) |
+| **Multi-query retrieval** | Ollama rewrites → retrieve each → RRF fuse (`multi_query.py`) |
+| **Cross-encoder reranking** | Local `ms-marco-MiniLM` CE on top-N shortlist (`rerank.py`) |
+| **Ranking diagnostics** | Print dense cosine + #1–#2 margin → decide when CE may help |
 | **ANN intuition** | Toy IVF lab — recall@k vs brute-force + speedup |
 | **Document processing** | EPUB structure parse, recursive chunking, section metadata |
 | **Parent-document (small→big)** | Embed/search children; expand parent sections into the prompt |
 | **Grounded generation** | Constrained prompt + local LLM; out-of-book refusal scenario |
 | **Evaluation discipline** | Scenario set, mode ablation, layer attribution (retrieval vs chunking vs gen) |
-| **Production judgment** | Rejected synonym hacks; prefer durable designs (rewrite/HyDE in Phase 4) |
+| **Production judgment** | Rejected synonym hacks; measured when rerank helps vs hurts |
 
-**Phase 4 (studied — implementation next):** query rewrite, HyDE, multi-query, cross-encoder reranking, contextual retrieval, GraphRAG, agentic RAG, adaptive routing.
+**Phase 4 still open:** single-query rewrite, HyDE, contextual retrieval lab, GraphRAG, agentic RAG, adaptive router.
 
 ---
 
 ## Architecture (what runs today)
 
 ```text
-                    ┌─────────────────────────┐
-  EPUB/PDF ────────►│ Extract sections        │
-                    │ (heading + body)        │
-                    └───────────┬─────────────┘
-                                ▼
-                    ┌─────────────────────────┐
-                    │ Recursive chunk         │
-                    │ children + parent map   │
-                    └───────────┬─────────────┘
-                                ▼
-              ┌─────────────────┴─────────────────┐
-              ▼                                   ▼
-     MiniLM embeddings                      BM25 index
-     (dense, children)                      (sparse, children)
-              └─────────────────┬─────────────────┘
-                                ▼
-                         RRF hybrid fuse
-                                ▼
-                    heading post-filter (soft)
-                                ▼
-                    parent expand (top sections)
-                                ▼
-                      grounded prompt → Ollama
+  EPUB/PDF → section extract → recursive children + parent map
+                    │
+        ┌───────────┴───────────┐
+        ▼                       ▼
+   MiniLM (dense)            BM25 (sparse)
+        └───────────┬───────────┘
+                    ▼
+    optional --multi-query (Ollama rewrites → retrieve each → RRF)
+                    ▼
+              RRF hybrid shortlist (N)
+                    ▼
+         cosine scores + margin (debug)
+                    ▼
+         optional --rerank (cross-encoder → top k)
+                    ▼
+         heading post-filter (soft) → parent expand → Ollama
 ```
 
-**Index once:** `python -m lean_startup_copilot index`  
-**Ask:** `python -m lean_startup_copilot ask --scenario data/scenarios/... --retriever hybrid`
+**Default path** stays cheap: hybrid + parent expand.  
+**Phase 4 flags** turn on expensive stages for learning / hard paraphrases.
 
 ---
 
 ## Progress by phase (task-level)
 
-### Phase 1 — Baseline RAG ✅ *Implemented*
-
-**Problem:** Can I answer book questions locally with embeddings only?
+### Phase 1 — Baseline RAG ✅
 
 | Task / deliverable | Status | Outcome |
 |---|---|---|
 | Project layout + deps | ✅ | Package CLI (`index` / `ask`) |
 | PDF + EPUB extract | ✅ | Prefer EPUB; save `raw_text.txt` |
-| Fixed-size chunking | ✅ | 600 chars / 100 overlap (baseline) |
+| Fixed-size chunking | ✅ | 600 / 100 baseline |
 | Embed + store | ✅ | MiniLM → `embeddings.npy` + `chunks.json` |
 | Brute-force retrieve | ✅ | Cosine top-k |
 | Prompt + Ollama | ✅ | Grounded answers |
 
-**Lesson learned:** Dense helps paraphrases; fixed windows cut mid-sentence; exact jargon (e.g. IMVU) needs sparse.
+**Lesson:** Dense helps paraphrases; fixed windows cut mid-sentence; exact jargon needs sparse.
 
 ---
 
-### Phase 2 — Hybrid retrieval ✅ *Implemented*
-
-**Problem:** Meaning *and* exact terms — fuse without mixing incompatible score scales.
+### Phase 2 — Hybrid retrieval ✅
 
 | Task / deliverable | Status | Outcome |
 |---|---|---|
-| Dense vs sparse theory | ✅ | Documented tradeoffs |
-| BM25 from scratch | ✅ | `bm25.py` build / save / load / search |
-| RRF fusion | ✅ | `hybrid.py`; default retriever = hybrid |
-| CLI ablation | ✅ | `--retriever dense\|sparse\|hybrid` |
-| Scenario suite | ✅ | `01`–`06` (launch, IMVU, vanity, MVP, pivot, OOB) |
-| Failure log | ✅ | Per-scenario ids + verdicts + layer |
-| Toy IVF | ✅ | ~0.88 recall@5, ~7× faster on this corpus |
+| BM25 from scratch | ✅ | `bm25.py` |
+| RRF fusion | ✅ | Default `--retriever hybrid` |
+| Scenarios + failure log | ✅ | `01`–`06` + ablation table |
+| Toy IVF | ✅ | ~0.88 recall@5, ~7× faster |
 
 ```powershell
 python -m lean_startup_copilot.ablate --k 5
 python -m lean_startup_copilot.toy_ivf --nlist 32 --nprobe 4 --k 5
 ```
 
-**Lesson learned:** Hybrid beats either alone on mixed queries; chunking/structure debt remains → Phase 3.
-
 ---
 
-### Phase 3 — Structure-aware RAG 🔄 *Mostly implemented*
+### Phase 3 — Structure-aware RAG 🔄
 
-**Problem:** Don’t throw away document structure; retrieve precise, expand rich context.
-
-| # | Task | Status | What shipped |
+| # | Task | Status | Notes |
 |---|---|---|---|
-| 1 | Theory (recursive, metadata, parent) | ✅ | Pre vs post filter; child vs parent roles |
-| 2 | Recursive chunker | ✅ | Para → line → sentence → word |
-| 3 | Re-index | ✅ | ~1321 children, dense + BM25 rebuilt |
-| 4 | Semantic chunker lab | ⏸ | Deferred (embed-at-chunk cost) |
-| 5 | EPUB heading/sections | ✅ | `extract_sections_from_epub` |
-| 6 | Metadata schema | ✅ | `chunks_meta.json` (`heading`, `parent_id`, …) |
-| 7 | Metadata filter | 🔄 | Heading **post-filter** + fallback; true pre-filter still open |
-| 8 | Parent-document retrieval | ✅ | Search children → expand unique parents (`parent.py`) |
-| 9 | CLI `--chunker` / `--expand` | ⏳ | Planned |
-| 10 | Phase 3 failure-log refresh | ⏳ | Planned |
+| 1–3 | Theory, recursive chunker, re-index | ✅ | ~1321 children |
+| 4 | Semantic chunker lab | ⏸ | Deferred |
+| 5–6 | EPUB sections + metadata | ✅ | `heading`, `parent_id` |
+| 7 | Metadata filter | 🔄 | Post-filter only |
+| 8 | Parent-document retrieval | ✅ | `parent.py` |
+| 9–10 | CLI chunker/expand + Phase 3 log | ⏳ | Parked |
 
-**Lesson learned:** Parent expand only helps if children ranked well. Meeting-style paraphrases (“tiny version… learn”) still miss MVP sections — **query–corpus mismatch**, not expandable by metadata alone. That failure drives Phase 4.
+**Lesson:** Parent expand cannot fix a bad child shortlist. Query–corpus mismatch → Phase 4.
 
 ---
 
-### Phase 4 — Advanced retrieval 📘 *Studied · implementation next*
+### Phase 4 — Advanced retrieval 🔄 *In progress*
 
-**Problem:** Fix bad/vague queries and ranking ambiguity *before* / *after* the Phase 1–3 core — without synonym maps.
-
-| # | Technique | Failure mode it targets | Status |
+| # | Technique | Status | What shipped / learned |
 |---|---|---|---|
-| 4.1 | Query rewrite / HyDE / multi-query | Vague or paraphrase queries (e.g. MVP without saying “MVP”) | 📘 Studied → build next |
-| 4.2 | Cross-encoder reranking | Bi-encoder “topically close but wrong” (front matter) | 📘 Studied → build next |
-| 4.3 | Contextual retrieval | Ambiguous chunks (“it grew 340%…”) | 📘 Studied → lab next |
-| 4.4 | GraphRAG | Multi-hop relationship questions | 📘 Studied → optional lab |
-| 4.5 | Agentic RAG | Multi-fact / compositional questions | 📘 Studied → optional lab |
-| 4.6 | Adaptive RAG | Don’t run expensive paths on simple lookups | 📘 Studied → router next |
+| 1 | Theory check | ✅ | HyDE vs multi vs CE vs adaptive |
+| 2 | Single-query rewrite | ⏳ | Not separate yet (multi covers rewrite family) |
+| 3 | **Multi-query** | ✅ | `--multi-query` / `--multi-n` · Ollama variants · RRF merge |
+| 4 | HyDE | ⏳ | Next lab |
+| 5 | **Cross-encoder rerank** | ✅ | `--rerank` / `--rerank-n` · local CE |
+| — | Cosine margin debug | ✅ | Print cos + gap; hint when CE may help |
+| 6 | Contextual retrieval | ⏳ | Lab |
+| 7 | Adaptive router | ⏳ | Gate CE / multi by query type + margin |
+| 8–9 | GraphRAG / agentic labs | ⏳ | Optional |
+| 10 | Phase 4 failure log | ⏳ | Document ablations |
 
-**Implementation order (planned):** rewrite → multi-query → HyDE ablation on `04_mvp` → local cross-encoder rerank → adaptive router → contextual lab → optional GraphRAG/agentic.
+#### Measured lessons (important)
+
+| Setup | `04_mvp_paraphrase` | `01_failed_launch` |
+|---|---|---|
+| Hybrid + CE only | Weak MVP grounding | CE demoted **Pivot** (`690`) → wrong concept |
+| **Multi-query + CE** | Strong: rewrites said “MVP”; shortlist hit MVP sections; good cite | Depends on rewrite quality; CE can still drop Pivot |
+| Cosine margin | Close margin ⇒ CE *may* help | Close margin but CE still hurt — **measure, don’t always rerank** |
+
+**Production judgment:** multi-query improves the **candidate pool**; CE only reorders what’s inside. Bad rewrites or blind `--rerank` can regress. Adaptive routing is the next fix.
 
 ---
 
-### Later (roadmap)
+### Later
 
 | Phase | Focus |
 |---|---|
-| 5 | Systematic evaluation & refusal quality |
-| 6 | Production scale (ANN / vector DB) |
-
----
-
-## Evaluation approach (recruiter-relevant)
-
-I don’t claim “RAG works” from vibes. Each change is checked with:
-
-1. **Fixed scenarios** in `data/scenarios/` (exact term, paraphrase, out-of-book)
-2. **Ablation** across dense / sparse / hybrid (same question → different id lists)
-3. **Layer attribution** in `failure_log.md` — was it retrieval, chunking, or generation?
-4. **Honest gaps** — e.g. parent expand ≠ fix for wrong children; synonyms rejected as non-production
-
-That discipline is intentional: production RAG fails in layers, and debugging requires naming the layer.
+| 5 | Systematic eval & refusal quality |
+| 6 | ANN / vector DB at scale |
 
 ---
 
@@ -176,11 +156,33 @@ pip install -r requirements.txt
 # Place your own book at data/lean_startup.epub (not committed)
 python -m lean_startup_copilot index
 
-python -m lean_startup_copilot ask --scenario data/scenarios/01_failed_launch.txt
-python -m lean_startup_copilot ask --scenario data/scenarios/04_mvp_paraphrase.txt --retriever hybrid
+# Default hybrid + parent expand
+python -m lean_startup_copilot ask --scenario data/scenarios/01_failed_launch.txt --retriever hybrid
+
+# Phase 4: multi-query + optional cross-encoder
+python -m lean_startup_copilot ask --scenario data/scenarios/04_mvp_paraphrase.txt --retriever hybrid --multi-query
+python -m lean_startup_copilot ask --scenario data/scenarios/04_mvp_paraphrase.txt --retriever hybrid --multi-query --rerank
 ```
 
-Requires [Ollama](https://ollama.com) with `llama3.2` (or change the model in `generate.py`).
+| Flag | Meaning |
+|---|---|
+| `--retriever dense\|sparse\|hybrid` | Stage-1 channel (default hybrid) |
+| `--multi-query` | LLM rewrites → retrieve each → RRF fuse |
+| `--multi-n N` | Number of rewrites (default 3; original always kept) |
+| `--rerank` | Cross-encoder on shortlist → top `k` |
+| `--rerank-n N` | Shortlist size before CE (default 20) |
+
+Requires [Ollama](https://ollama.com) with `llama3.2`.
+
+---
+
+## Evaluation approach
+
+1. Fixed scenarios in `data/scenarios/`
+2. Ablate dense / sparse / hybrid / multi-query / rerank
+3. Layer attribution in `failure_log.md`
+4. Cosine margin printed every `ask` — empirical gate for CE
+5. Honest gaps documented (rerank not always a win; rewrite prompt quality matters on small local LLMs)
 
 ---
 
@@ -188,33 +190,34 @@ Requires [Ollama](https://ollama.com) with `llama3.2` (or change the model in `g
 
 ```text
 lean_startup_copilot/
-  extract.py     # PDF/EPUB + section extract
-  chunking.py    # fixed + recursive + section→children/parents
-  embed.py       # MiniLM + save index
-  retrieve.py    # dense cosine
-  bm25.py        # sparse BM25 (from scratch)
-  hybrid.py      # RRF
-  metadata.py    # heading post-filter
-  parent.py      # parent expand
-  prompt.py      # grounded prompt
-  generate.py    # Ollama
-  pipeline.py    # index + ask orchestration
-  ablate.py      # retrieval ablation
-  toy_ivf.py     # ANN lab
-data/scenarios/  # eval prompts
-failure_log.md   # measured failures + takeaways
-artifacts/       # local only (gitignored)
+  extract.py      # PDF/EPUB + section extract
+  chunking.py     # fixed + recursive + section→children/parents
+  embed.py        # MiniLM + save index
+  retrieve.py     # dense cosine + margin debug
+  bm25.py         # sparse BM25 (from scratch)
+  hybrid.py       # RRF
+  multi_query.py  # Phase 4: rewrite variants + fuse
+  rerank.py       # Phase 4: cross-encoder
+  metadata.py     # heading post-filter
+  parent.py       # parent expand
+  prompt.py / generate.py
+  pipeline.py     # index + ask
+  ablate.py / toy_ivf.py
+data/scenarios/
+failure_log.md
+artifacts/        # gitignored
 ```
 
 ---
 
 ## Design principles
 
-- **Implement to understand** — BM25, RRF, recursive split, parent expand written in-project
-- **Measure before claiming wins** — scenarios + failure log
+- **Implement to understand** — BM25, RRF, multi-query, CE wired in-project
+- **Measure before claiming wins** — scenarios + cosine margins + failure log
 - **Local / zero API cost** for the core path
-- **No fake “production” shortcuts** — e.g. hardcoded synonym tables for one jargon family
-- **Book stays private** — code teaches the system; you bring your own copy of the book
+- **No synonym-map shortcuts** as the “production” answer
+- **Flags over defaults** for expensive Phase 4 stages until adaptive routing exists
+- **Book stays private** — bring your own copy; index locally
 
 ---
 

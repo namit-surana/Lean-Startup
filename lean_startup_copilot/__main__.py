@@ -19,6 +19,28 @@ def main() -> None:
         default="hybrid",
         help="Retrieval mode for ablation (default: hybrid)",
     )
+    ask_p.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Phase 4: cross-encoder rerank shortlist before parent expand",
+    )
+    ask_p.add_argument(
+        "--rerank-n",
+        type=int,
+        default=20,
+        help="Candidates before cross-encoder / multi-query fuse size (default: 20)",
+    )
+    ask_p.add_argument(
+        "--multi-query",
+        action="store_true",
+        help="Phase 4: LLM rewrites + retrieve each + RRF fuse",
+    )
+    ask_p.add_argument(
+        "--multi-n",
+        type=int,
+        default=3,
+        help="Number of LLM rewrites (original always included)",
+    )
 
     args = parser.parse_args()
 
@@ -26,7 +48,17 @@ def main() -> None:
         build_index()
     elif args.command == "ask":
         question = args.scenario.read_text(encoding="utf-8")
-        print(ask(question, k=args.k, retriever=args.retriever))
+        print(
+            ask(
+                question,
+                k=args.k,
+                retriever=args.retriever,
+                rerank=args.rerank,
+                rerank_n=args.rerank_n,
+                multi_query=args.multi_query,
+                multi_n=args.multi_n,
+            )
+        )
 
 
 if __name__ == "__main__":
