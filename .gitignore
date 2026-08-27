@@ -1,0 +1,41 @@
+# Python environments and caches (all applications)
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/pytest-cache-files-*/
+**/.mypy_cache/
+**/.ruff_cache/
+**/*.egg-info/
+**/.coverage
+**/coverage.xml
+**/htmlcov/
+
+# Secrets and local configuration
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+
+# Generated RAG data and model caches
+**/artifacts/
+**/*.npy
+**/.cache/
+**/models/
+
+# Copyrighted source documents and derived demos
+**/data/*.epub
+**/data/*.pdf
+**/data/*.mobi
+**/data/*.azw*
+**/simulator_demo_data.json
+
+# Build and editor output
+**/dist/
+**/build/
+.DS_Store
+Thumbs.db
+**/.idea/
+**/.vscode/
+*.swp
